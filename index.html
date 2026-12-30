@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Group Fitness Tracker</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f4f6f5; color: #17221d; font-size: 16px; }
+  main { max-width: 560px; margin: 0 auto; padding: 12px 12px 96px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #5b6b63; margin: 18px 0 6px; }
+  .card { background: #fff; border: 1px solid #e0e6e2; border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+  button, input, select { font: inherit; }
+  button { border: 1px solid #c9d3cd; background: #fff; color: inherit; border-radius: 999px; padding: 6px 12px; cursor: pointer; }
+  button.on { background: #176b4a; border-color: #176b4a; color: #fff; }
+  input, select { border: 1px solid #c9d3cd; border-radius: 8px; padding: 8px; background: #fff; color: inherit; min-width: 0; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .head input { width: 76px; text-align: right; }
+  .head input.min, .head input.hr { width: 58px; }
+  .chips { margin-top: 8px; }
+  .chips button { font-size: 14px; padding: 4px 10px; }
+  .dirty { border-color: #176b4a; box-shadow: 0 0 0 1px #176b4a; }
+  .primary { width: 100%; padding: 14px; background: #176b4a; color: #fff; border: 0; border-radius: 12px; font-weight: 600; }
+  .primary:disabled { opacity: .5; }
+  #savebar { position: fixed; bottom: 0; left: 0; right: 0; background: #f4f6f5ee; padding: 10px 12px; }
+  #savebar div { max-width: 536px; margin: 0 auto; }
+  nav { display: flex; gap: 6px; }
+  nav button { flex: 1; }
+  .muted { color: #5b6b63; font-size: 14px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: right; padding: 7px 4px; border-bottom: 1px solid #e8edea; }
+  th:first-child, td:first-child { text-align: left; }
+  .bars { display: flex; align-items: flex-end; gap: 4px; height: 110px; margin-top: 8px; }
+  .bar { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; font-size: 10px; }
+  .bar i { display: block; width: 100%; background: #2f8f68; border-radius: 3px 3px 0 0; }
+  #msg { position: fixed; top: 8px; left: 12px; right: 12px; max-width: 536px; margin: 0 auto; padding: 10px 14px; border-radius: 10px; background: #17221d; color: #fff; z-index: 5; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="msg" role="status" hidden></div>
+
+  <form id="login" class="card" hidden>
+    <h2>Group Fitness Tracker</h2>
+    <p><input id="name" placeholder="Your name" autocomplete="username" style="width:100%" required></p>
+    <p><input id="pin" placeholder="4-digit PIN (you choose it)" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password" style="width:100%" required></p>
+    <p><input id="code" placeholder="Group code (first time only)" style="width:100%"></p>
+    <button class="primary">Continue</button>
+  </form>
+
+  <div id="app" hidden>
+    <div class="head"><strong id="hello"></strong><button id="logout">Sign out</button></div>
+    <nav style="margin-top:10px">
+      <button data-tab="log" class="on">Log</button>
+      <button data-tab="stats">My stats</button>
+      <button data-tab="board">Leaderboard</button>
+    </nav>
+
+    <section id="log">
+      <h2>Which days? <span class="muted">tap one or more</span></h2>
+      <div class="row" id="days"></div>
+      <details class="card" style="margin-top:8px">
+        <summary>Older dates or a date range</summary>
+        <div class="row" style="margin-top:8px">
+          <input type="date" id="from" aria-label="From date">
+          <span>to</span>
+          <input type="date" id="to" aria-label="To date">
+          <button id="addRange">Add</button>
+        </div>
+      </details>
+      <div class="muted" id="selInfo"></div>
+      <div class="row" style="margin-top:8px"><button id="repeat">Repeat my last workout</button></div>
+      <div id="fields"></div>
+      <div id="savebar"><div><button class="primary" id="save">Save</button></div></div>
+    </section>
+
+    <section id="stats" hidden></section>
+
+    <section id="board" hidden>
+      <h2>Leaderboard</h2>
+      <div class="row">
+        <select id="period">
+          <option value="month">This month</option>
+          <option value="lastMonth">Last month</option>
+          <option value="year">This year</option>
+          <option value="lastYear">Last year</option>
+        </select>
+        <select id="metric"></select>
+      </div>
+      <div class="card" style="margin-top:8px" id="ranks"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+// >>> Paste your Apps Script web app URL (ends in /exec) between the quotes.
+const API_URL = 'https://script.google.com/macros/s/AKfycbyWo-TiddI-x_cNw3jKmW1zP4W-hoy7oVQ4PWVn8jCbpLbTURCZYpZURlA0CELI_90o/exec';
+
+const $ = id => document.getElementById(id);
+const CHIPS = {
+  running: [3, 5, 10], walking: [2, 3, 5], cycling: [10, 20, 30],
+  yoga: [15, 30, 60], gym: [30, 45, 60], badminton: [30, 60], tennis: [30, 60],
+  steps: [1000, 5000, 10000], sleep: [360, 420, 480],
+  pushups: [10, 25, 50], squats: [10, 25, 50], surya: [6, 12, 24], floors: [1, 5, 10]
+};
+
+let session = null;            // { name, pin }
+let metrics = [], entries = {}, today = '';
+const selected = new Set();
+const draft = {};              // only the fields the person has touched
+
+async function call(fn, ...args) {
+  let reply;
+  try {
+    // A plain-text body with no cookies: your Google accounts play no part.
+    const res = await fetch(API_URL, {
+      method: 'POST', credentials: 'omit',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ fn, args })
+    });
+    reply = await res.json();
+  } catch (e) {
+    throw new Error('Could not reach the server. Check your connection and try again.');
+  }
+  if (reply.error) throw new Error(reply.error);
+  return reply.ok;
+}
+let timer;
+function say(text) {
+  $('msg').textContent = String(text).replace(/^Error: /, '');
+  $('msg').hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(() => $('msg').hidden = true, 3500);
+}
+function el(tag, props, ...kids) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...kids);
+  return node;
+}
+const store = {
+  get() { try { return JSON.parse(localStorage.getItem('fit')); } catch (e) { return null; } },
+  set(v) { try { localStorage.setItem('fit', JSON.stringify(v)); } catch (e) {} },
+  clear() { try { localStorage.removeItem('fit'); } catch (e) {} }
+};
+
+// Dates are handled as yyyy-MM-dd strings in UTC to avoid time zone shifts.
+const shift = (d, n) => { const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const nice = (d, opts) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', Object.assign({ timeZone: 'UTC' }, opts));
+const hm = v => { v = Math.round(v); const h = Math.floor(v / 60), m = v % 60; return (h ? h + 'h' : '') + (m || !h ? (h ? ' ' : '') + m + 'm' : ''); };
+const fmt = (m, v) => m.type === 'time' ? hm(v) : m.type === 'km' ? +v.toFixed(2) + ' km' : Math.round(v).toLocaleString('en-IN');
+
+async function signIn(name, pin, code) {
+  const r = await call('signIn', name, pin, code);
+  session = { name: r.name, pin };
+  store.set(session);
+  metrics = r.metrics; entries = r.entries; today = r.today;
+  selected.clear(); selected.add(today);
+  clearDraft();
+  $('login').hidden = true; $('app').hidden = false;
+  $('hello').textContent = 'Hi ' + r.name;
+  $('from').max = $('to').max = today;
+  $('metric').replaceChildren(el('option', { value: 'active' }, 'Active days'),
+    ...metrics.map(m => el('option', { value: m.id }, m.id === 'sleep' ? 'Sleep (nightly average)' : m.label)));
+  buildFields();
+  renderDays();
+  showTab('log');
+}
+
+/* ---------- logging ---------- */
+function clearDraft() { Object.keys(draft).forEach(k => delete draft[k]); }
+
+function valueFor(id) {
+  if (id in draft) return draft[id];
+  if (selected.size === 1) return (entries[[...selected][0]] || {})[id] || '';
+  return '';
+}
+
+function buildFields() {
+  const box = $('fields');
+  box.replaceChildren();
+  let group = '';
+  metrics.forEach(m => {
+    if (m.group !== group) box.append(el('h2', {}, group = m.group));
+    const card = el('div', { className: 'card', id: 'card_' + m.id });
+    const inputs = el('div', { className: 'row' });
+    const number = (cls, label, step) => el('input', { type: 'number', min: 0, step, className: cls, inputMode: step === 'any' ? 'decimal' : 'numeric', ariaLabel: m.label + ' ' + label });
+    if (m.type === 'time') {
+      const h = number('hr', 'hours', 1), mm = number('min', 'minutes', 1);
+      const typed = () => {
+        draft[m.id] = h.value === '' && mm.value === '' ? '' : Number(h.value) * 60 + Number(mm.value);
+        card.classList.add('dirty');
+      };
+      h.oninput = mm.oninput = typed;
+      inputs.append(h, 'h', mm, 'm');
+    } else {
+      const n = number('val', m.type === 'km' ? 'km' : 'count', m.type === 'km' ? 'any' : 1);
+      n.oninput = () => { draft[m.id] = n.value === '' ? '' : Number(n.value); card.classList.add('dirty'); };
+      inputs.append(n, m.type === 'km' ? 'km' : '');
+    }
+    const chips = el('div', { className: 'row chips' });
+    CHIPS[m.id].forEach(c => {
+      // Sleep chips set the value; all other chips add to it.
+      const set = m.id === 'sleep';
+      chips.append(el('button', {
+        type: 'button',
+        textContent: (set ? '' : '+') + (m.type === 'time' ? hm(c) : c.toLocaleString('en-IN')),
+        onclick: () => { draft[m.id] = set ? c : (Number(valueFor(m.id)) || 0) + c; fill(m); }
+      }));
+    });
+    chips.append(el('button', { type: 'button', textContent: 'Clear', onclick: () => { draft[m.id] = ''; fill(m); } }));
+    card.append(el('div', { className: 'head' }, el('span', {}, m.label), inputs), chips);
+    box.append(card);
+  });
+}
+
+function fill(m) {
+  const card = $('card_' + m.id), v = valueFor(m.id), inputs = card.querySelectorAll('input');
+  if (m.type === 'time') {
+    inputs[0].value = v === '' ? '' : Math.floor(v / 60);
+    inputs[1].value = v === '' ? '' : v % 60;
+  } else inputs[0].value = v;
+  card.classList.toggle('dirty', m.id in draft);
+}
+
+function renderDays() {
+  const list = [];
+  for (let i = 0; i < 7; i++) list.push(shift(today, -i));
+  selected.forEach(d => { if (!list.includes(d)) list.push(d); });
+  list.sort().reverse();
+  $('days').replaceChildren(...list.map(d => el('button', {
+    type: 'button',
+    className: selected.has(d) ? 'on' : '',
+    textContent: (d === today ? 'Today' : d === shift(today, -1) ? 'Yesterday' : nice(d, { weekday: 'short', day: 'numeric', month: 'short' })) + (entries[d] ? ' ✓' : ''),
+    onclick: () => { selected.has(d) ? selected.delete(d) : selected.add(d); renderDays(); }
+  })));
+  $('selInfo').textContent = selected.size > 1
+    ? selected.size + ' days selected. What you enter is saved to EACH of them.'
+    : selected.size ? '✓ marks days that already have entries.' : 'Select at least one day.';
+  $('save').textContent = selected.size > 1 ? 'Save to ' + selected.size + ' days' : 'Save';
+  $('save').disabled = !selected.size;
+  metrics.forEach(fill);
+}
+
+$('addRange').onclick = () => {
+  const a = $('from').value, b = $('to').value || a;
+  if (!a || b < a || b > today) return say('Pick a valid past date range.');
+  const add = [];
+  for (let d = a; d <= b && add.length <= 62; d = shift(d, 1)) add.push(d);
+  if (new Set([...selected, ...add]).size > 62) return say('You can save up to 62 days at once.');
+  // Picking an older date should not also keep the default "today".
+  if (selected.size === 1 && selected.has(today)) selected.clear();
+  add.forEach(d => selected.add(d));
+  renderDays();
+};
+
+$('repeat').onclick = () => {
+  const workout = d => Object.keys(entries[d]).filter(k => k !== 'sleep' && k !== 'steps');
+  const last = Object.keys(entries).sort().reverse().find(d => !selected.has(d) && workout(d).length);
+  if (!last) return say('No earlier workout to copy.');
+  workout(last).forEach(k => draft[k] = entries[last][k]);
+  renderDays();
+  say('Copied ' + nice(last, { day: 'numeric', month: 'short' }) + '. Check and Save.');
+};
+
+$('save').onclick = async () => {
+  const values = {};
+  Object.keys(draft).forEach(k => {
+    // An emptied box erases a value only when editing a single day.
+    if (draft[k] !== '') values[k] = draft[k];
+    else if (selected.size === 1) values[k] = 0;
+  });
+  if (!Object.keys(values).length) return say('Enter something first.');
+  $('save').disabled = true;
+  try {
+    entries = await call('saveEntries', session.name, session.pin, [...selected], values);
+    clearDraft();
+    say('Saved ✓');
+  } catch (e) { say(e.message || e); }
+  renderDays();
+};
+
+/* ---------- my stats ---------- */
+function total(m, prefix) {
+  let sum = 0, days = 0;
+  Object.keys(entries).forEach(d => {
+    const v = entries[d][m.id];
+    if (d.startsWith(prefix) && v) { sum += v; days++; }
+  });
+  return { sum, days, avg: days ? sum / days : 0 };
+}
+
+function renderStats() {
+  const month = today.slice(0, 7), year = today.slice(0, 4);
+  // Sleep is shown as a nightly average; everything else as a total.
+  const pick = (m, t) => m.id === 'sleep' ? t.avg : t.sum;
+  const cell = (m, p) => { const t = total(m, p); return t.days ? fmt(m, pick(m, t)) : '–'; };
+  const table = el('table', {}, el('tr', {}, el('th', {}, 'Activity'), el('th', {}, 'Month to date'), el('th', {}, 'Year to date')));
+  metrics.forEach(m => table.append(el('tr', {},
+    el('td', {}, m.label + (m.id === 'sleep' ? ' (avg)' : '')),
+    el('td', {}, cell(m, month)), el('td', {}, cell(m, year)))));
+
+  const months = [];
+  for (let i = 11; i >= 0; i--) {
+    const d = new Date(Date.UTC(+year, +today.slice(5, 7) - 1 - i, 1));
+    months.push(d.toISOString().slice(0, 7));
+  }
+  const trends = metrics.map(m => {
+    const data = months.map(p => pick(m, total(m, p)));
+    const max = Math.max(...data);
+    if (!max) return null;
+    const now = data[11], before = data[10];
+    const change = before ? Math.round((now - before) / before * 100) : null;
+    const bars = el('div', { className: 'bars' }, ...data.map((v, i) => {
+      const stick = el('i'); stick.style.height = (v / max * 70) + '%';
+      const short = !v ? '' : m.type === 'time' ? +(v / 60).toFixed(1) + 'h' : v >= 1000 ? +(v / 1000).toFixed(1) + 'k' : String(+v.toFixed(1));
+      return el('div', { className: 'bar', title: months[i] + ': ' + fmt(m, v) },
+        el('span', {}, short), stick, el('span', {}, nice(months[i] + '-01', { month: 'narrow' })));
+    }));
+    return el('div', { className: 'card' },
+      el('div', { className: 'head' }, el('strong', {}, m.label),
+        el('span', { className: 'muted' }, change === null ? '' : (change >= 0 ? '▲ ' : '▼ ') + Math.abs(change) + '% vs last month')),
+      bars);
+  }).filter(Boolean);
+
+  $('stats').replaceChildren(
+    el('h2', {}, 'Summary'), el('div', { className: 'card' }, table),
+    el('h2', {}, 'Month-on-month (last 12 months)'),
+    el('div', { className: 'muted' }, 'The current month is still in progress.'),
+    ...(trends.length ? trends : [el('p', {}, 'Log an activity to see trends.')]));
+}
+
+/* ---------- leaderboard ---------- */
+let boardRequest = 0;
+async function renderBoard() {
+  const request = ++boardRequest;
+  $('ranks').textContent = 'Loading…';
+  const id = $('metric').value;
+  try {
+    const rows = await call('getLeaderboard', session.name, session.pin, $('period').value, id);
+    if (request !== boardRequest) return;
+    const m = metrics.find(x => x.id === id);
+    if (!rows.length) return $('ranks').textContent = 'Nothing logged yet.';
+    const table = el('table', {}, el('tr', {}, el('th', {}, 'Member'), el('th', {}, 'Score'), el('th', {}, 'Days')));
+    rows.forEach((r, i) => table.append(el('tr', {},
+      el('td', {}, (['🥇', '🥈', '🥉'][i] || (i + 1) + '.') + ' ' + r.name),
+      el('td', {}, m ? fmt(m, r.score) : String(r.score)),
+      el('td', {}, String(r.days)))));
+    $('ranks').replaceChildren(table);
+  } catch (e) { say(e.message || e); $('ranks').textContent = ''; }
+}
+$('period').onchange = $('metric').onchange = renderBoard;
+
+/* ---------- navigation and sign in ---------- */
+function showTab(tab) {
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  ['log', 'stats', 'board'].forEach(id => $(id).hidden = id !== tab);
+  if (tab === 'stats') renderStats();
+  if (tab === 'board') renderBoard();
+}
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+
+$('login').onsubmit = async e => {
+  e.preventDefault();
+  const button = e.target.querySelector('button');
+  button.disabled = true;
+  try { await signIn($('name').value, $('pin').value, $('code').value); }
+  catch (err) { say(err.message || err); }
+  button.disabled = false;
+};
+$('logout').onclick = () => { store.clear(); location.hash = ''; $('app').hidden = true; $('login').hidden = false; $('login').reset(); session = null; };
+
+(async () => {
+  const saved = store.get();
+  if (saved) {
+    say('Signing you in…');
+    try { await signIn(saved.name, saved.pin, ''); $('msg').hidden = true; return; }
+    catch (e) { say(e.message || e); }
+  }
+  $('login').hidden = false;
+})();
+</script>
+</body>
+</html>
