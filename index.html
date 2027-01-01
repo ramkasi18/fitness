@@ -110,21 +110,22 @@
       <div class="card" style="margin-top:8px" id="ranks"></div>
     </section>
   </div>
+<p class="muted" style="text-align:center">Version 1 Jan 2027 (A)</p>
 </main>
 
 <script>
-// >>> Paste your Apps Script web app URL (ends in /exec) between the quotes.
+// Your Apps Script web app URL.
 const API_URL = 'https://script.google.com/macros/s/AKfycbyWo-TiddI-x_cNw3jKmW1zP4W-hoy7oVQ4PWVn8jCbpLbTURCZYpZURlA0CELI_90o/exec';
 
 const $ = id => document.getElementById(id);
 const EDIT_DAYS = 30;
 const MIN_DAYS = 10;   // logged days needed to be ranked on daily averages
 const LIFESTYLE = ['sleep', 'water', 'screen'];   // shown as daily averages
-const NOT_WORKOUT = ['steps', ...LIFESTYLE];
+const NOT_WORKOUT = ['steps', 'diet', ...LIFESTYLE];
 const litres = v => v < 1000 ? Math.round(v) + ' ml' : +(v / 1000).toFixed(2) + ' L';
 const CHIPS = {
   running: [3, 5, 10], walking: [2, 3, 5], cycling: [10, 20, 30],
-  yoga: [15, 30, 60], gym: [30, 45, 60], badminton: [30, 60], tennis: [30, 60],
+  yoga: [15, 30, 60], gym: [30, 45, 60], badminton: [30, 60], tennis: [30, 60], cricket: [60, 120, 180],
   steps: [1000, 5000, 10000], sleep: [360, 420, 480],
   water: [250, 500, 1000], screen: [30, 60, 120],
   pushups: [10, 25, 50], squats: [10, 25, 50], surya: [6, 12, 24], floors: [1, 5, 10]
@@ -173,7 +174,7 @@ const store = {
 const shift = (d, n) => { const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
 const nice = (d, opts) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', Object.assign({ timeZone: 'UTC' }, opts));
 const hm = v => { v = Math.round(v); const h = Math.floor(v / 60), m = v % 60; return (h ? h + 'h' : '') + (m || !h ? (h ? ' ' : '') + m + 'm' : ''); };
-const fmt = (m, v) => m.type === 'time' ? hm(v) : m.type === 'ml' ? litres(v) : m.type === 'km' ? +v.toFixed(2) + ' km' : Math.round(v).toLocaleString('en-IN');
+const fmt = (m, v) => m.type === 'days' ? v + (v === 1 ? ' day' : ' days') : m.type === 'choice' ? m.options.filter((_, i) => v & (1 << i)).join(', ') : m.type === 'time' ? hm(v) : m.type === 'ml' ? litres(v) : m.type === 'km' ? +v.toFixed(2) + ' km' : Math.round(v).toLocaleString('en-IN');
 
 async function signIn(name, pin, code) {
   const r = await call('signIn', name, pin, code);
@@ -187,7 +188,7 @@ async function signIn(name, pin, code) {
   $('from').max = $('to').max = today;
   $('from').min = $('to').min = shift(today, -EDIT_DAYS);
   $('metric').replaceChildren(el('option', { value: 'active' }, 'Active days'),
-    ...metrics.map(m => el('option', { value: m.id }, m.id === 'screen' ? 'Screen time (lowest average)' : LIFESTYLE.includes(m.id) ? m.label + ' (daily average)' : m.label)));
+    ...metrics.map(m => el('option', { value: m.id }, m.id === 'diet' ? 'Dieting (by option)' : m.id === 'screen' ? 'Screen time (lowest average)' : LIFESTYLE.includes(m.id) ? m.label + ' (daily average)' : m.label)));
   buildFields();
   renderDays();
   showTab('log');
@@ -224,6 +225,20 @@ function buildFields() {
       n.oninput = () => { draft[m.id] = n.value === '' ? '' : Number(n.value); card.classList.add('dirty'); };
       inputs.append(n, m.type === 'km' ? 'km' : m.type === 'ml' ? 'ml' : '');
     }
+    if (m.type === 'choice') {
+      const options = el('div', { className: 'row chips' }, ...m.options.map((name, i) => el('button', {
+        type: 'button', className: 'opt', textContent: name,
+        onclick: () => {
+          const bit = 1 << i, now = Number(valueFor(m.id)) || 0;
+          // OMAD (1), Two meals (2) and Fasting (8) replace one another; Junk-free (4) combines.
+          const next = now & bit ? now - bit : bit === 4 ? now | bit : (now & 4) | bit;
+          draft[m.id] = next || '';
+          fill(m);
+        }
+      })));
+      card.append(el('span', {}, m.label), options);
+      return box.append(card);
+    }
     const chips = el('div', { className: 'row chips' });
     (CHIPS[m.id] || []).forEach(c => {
       // Sleep chips set the value; all other chips add to it.
@@ -242,7 +257,9 @@ function buildFields() {
 
 function fill(m) {
   const card = $('card_' + m.id), v = valueFor(m.id), inputs = card.querySelectorAll('input');
-  if (m.type === 'time') {
+  if (m.type === 'choice') {
+    card.querySelectorAll('.opt').forEach((b, i) => b.classList.toggle('on', !!(v & (1 << i))));
+  } else if (m.type === 'time') {
     inputs[0].value = v === '' ? '' : Math.floor(v / 60);
     inputs[1].value = v === '' ? '' : v % 60;
   } else inputs[0].value = v;
@@ -329,7 +346,8 @@ function renderHistory() {
 function total(m, prefix) {
   let sum = 0, days = 0;
   Object.keys(entries).forEach(d => {
-    const v = entries[d][m.id];
+    let v = entries[d][m.id];
+    if (m.bit) v = v & m.bit ? 1 : 0;
     if (d.startsWith(prefix) && v) { sum += v; days++; }
   });
   return { sum, days, avg: days ? sum / days : 0 };
@@ -339,9 +357,21 @@ function renderStats() {
   const month = today.slice(0, 7), year = today.slice(0, 4);
   // Lifestyle items are daily averages; everything else is a total.
   const pick = (m, t) => LIFESTYLE.includes(m.id) ? t.avg : t.sum;
+  // Only what this person has logged at least once, ever. Each diet option counts days.
+  const used = [];
+  metrics.forEach(m => {
+    const days = Object.keys(entries).filter(d => entries[d][m.id]);
+    if (m.type !== 'choice') { if (days.length) used.push(m); return; }
+    m.options.forEach((name, i) => {
+      if (days.some(d => entries[d][m.id] & (1 << i))) {
+        used.push({ id: m.id, label: name, type: 'days', bit: 1 << i });
+      }
+    });
+  });
+  if (!used.length) return $('stats').replaceChildren(el('p', {}, 'Log an activity to see your stats.'));
   const cell = (m, p) => { const t = total(m, p); return t.days ? fmt(m, pick(m, t)) : '–'; };
   const table = el('table', {}, el('tr', {}, el('th', {}, 'Activity'), el('th', {}, 'Month to date'), el('th', {}, 'Year to date')));
-  metrics.forEach(m => table.append(el('tr', {},
+  used.forEach(m => table.append(el('tr', {},
     el('td', {}, m.label + (LIFESTYLE.includes(m.id) ? ' (avg)' : '')),
     el('td', {}, cell(m, month)), el('td', {}, cell(m, year)))));
 
@@ -350,7 +380,7 @@ function renderStats() {
     const d = new Date(Date.UTC(+year, +today.slice(5, 7) - 1 - i, 1));
     months.push(d.toISOString().slice(0, 7));
   }
-  const trends = metrics.map(m => {
+  const trends = used.map(m => {
     const data = months.map(p => pick(m, total(m, p)));
     const max = Math.max(...data);
     if (!max) return null;
@@ -386,6 +416,20 @@ async function renderBoard() {
     if (request !== boardRequest) return;
     const m = metrics.find(x => x.id === id);
     if (!rows.length) return $('ranks').textContent = 'Nothing logged yet.';
+    if (id === 'diet') {
+      // A separate ranking for each option, by number of days.
+      return $('ranks').replaceChildren(...m.options.flatMap((option, i) => {
+        const list = rows.filter(r => r.counts[i]).sort((a, b) => b.counts[i] - a.counts[i] || a.name.localeCompare(b.name));
+        const table = el('table', {}, el('tr', {}, el('th', {}, 'Member'), el('th', {}, 'Days')));
+        let rank = 0;
+        list.forEach((r, n) => {
+          // Equal day counts share a rank.
+          if (!n || r.counts[i] < list[n - 1].counts[i]) rank = n + 1;
+          table.append(el('tr', {}, el('td', {}, (['🥇', '🥈', '🥉'][rank - 1] || rank + '.') + ' ' + r.name), el('td', {}, String(r.counts[i]))));
+        });
+        return [el('h2', {}, option), list.length ? table : el('p', { className: 'muted' }, 'Nothing logged yet.')];
+      }));
+    }
     const needs = LIFESTYLE.includes(id) ? MIN_DAYS : 0;
     const ranked = rows.filter(r => r.days >= needs);
     // Those still qualifying are listed by days logged, not by score.
@@ -393,7 +437,7 @@ async function renderBoard() {
     const table = el('table', {}, el('tr', {}, el('th', {}, 'Member'), el('th', {}, 'Score'), el('th', {}, 'Days')));
     const line = (label, r, days) => table.append(el('tr', {},
       el('td', {}, label + ' ' + r.name),
-      el('td', {}, m ? fmt(m, r.score) : String(r.score)),
+      el('td', {}, m && m.type !== 'choice' ? fmt(m, r.score) : String(r.score)),
       el('td', {}, days)));
     ranked.forEach((r, i) => line(['🥇', '🥈', '🥉'][i] || (i + 1) + '.', r, String(r.days)));
     waiting.forEach(r => line('⏳', r, r.days + '/' + needs));
